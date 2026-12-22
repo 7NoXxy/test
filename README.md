@@ -28,5 +28,19 @@ Générateur d'ads pro pour un business e-commerce Shopify, construit sur Mistra
 ## Développement
 
 ```bash
-# à compléter pendant le build
+bun run install-all        # après clonage ou changement de dépendance/capability
+mistral apps dev           # stack locale complète (API, web, worker)
+bun run check              # build + checks de tous les projets
 ```
+
+- Configuration Shopify : renseigne `SHOPIFY_STORE_URL` et `SHOPIFY_ADMIN_TOKEN` dans `.env`
+  (en déploiement, le token vient du secret workspace `SHOPIFY_ADMIN_TOKEN`).
+- Routes API : `/api/v1/products`, `/api/v1/generations`, `/api/v1/assets` (OpenAPI dans
+  `apps/api/openapi.json`, client TS généré dans `apps/web/src/api/generated`).
+- Workflow : `generate_ads` dans `apps/worker/src/worker/workflows/generate_ads.py`.
+- Migrations : `packages/py/db/src/db/migrations/versions/`, appliquées au pré-start du déploiement.
+
+## Déploiement
+
+Commit et push d'abord, puis `mistral apps deploy` (repo GitHub avec l'app GitHub Mistral
+installée, plan pay-as-you-go ou Enterprise).
