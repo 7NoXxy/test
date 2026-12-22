@@ -1,0 +1,53 @@
+name: desktop-app
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "vibe/**"
+    paths:
+      - "desktop-app/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r desktop-app/requirements-dev.txt
+      - name: Run tests
+        run: python -m pytest desktop-app/tests -q
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r desktop-app/requirements-dev.txt
+      - name: Build Windows exe
+        working-directory: desktop-app
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all PIL --name ads-pro app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ads-pro-windows-exe
+          path: desktop-app/dist/ads-pro.exe
+      - name: Publish release on main
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: ads-pro Windows v0.1.0
+          files: desktop-app/dist/ads-pro.exe
+          generate_release_notes: true
