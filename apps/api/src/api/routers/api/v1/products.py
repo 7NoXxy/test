@@ -35,7 +35,8 @@ class ProductOut(BaseModel):
 
 
 def _configured() -> bool:
-    return shopify_env.shopify_store_url.startswith("https://") and bool(shopify_env.shopify_admin_token)
+    store_url = shopify_env.shopify_store_url or ""
+    return store_url.startswith("https://") and bool(shopify_env.shopify_admin_token)
 
 
 def _plain_text(html: str) -> str:
@@ -58,7 +59,7 @@ def _product_out(product: AdsProProduct) -> ProductOut:
 
 
 async def _refresh_cache(session: AsyncSession) -> None:
-    base_url = shopify_env.shopify_store_url.rstrip("/")
+    base_url = (shopify_env.shopify_store_url or "").rstrip("/")
     async with httpx.AsyncClient(
         base_url=base_url,
         timeout=30,

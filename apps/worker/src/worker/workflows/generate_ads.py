@@ -130,7 +130,7 @@ async def shopify_get_products(product_ids: list[int]) -> list[ShopifyProduct]:
 
     from env.shopify import env as shopify_env
 
-    base_url = shopify_env.shopify_store_url.rstrip("/")
+    base_url = (shopify_env.shopify_store_url or "").rstrip("/")
     token = shopify_env.shopify_admin_token
     if not base_url.startswith("https://") or not token:
         raise workflows.WorkflowError("shopify_not_configured", non_retryable=True)
