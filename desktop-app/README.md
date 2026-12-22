@@ -28,6 +28,14 @@ Dans l'onglet **Réglages**, renseigne :
 Puis **Produits → Charger les produits Shopify**, sélectionne des produits, **Générer les ads**,
 relève dans **Relecture** et **Exporter en CSV**.
 
+## Importer des produits sans API (CSV Shopify)
+
+1. Dans l'admin Shopify → **Produits → Exporter** → télécharge le CSV de tes produits
+2. Dans l'app → onglet **Produits** → **Importer un CSV Shopify…** → sélectionne le fichier
+3. Coche les produits → **Générer les ads**
+
+Cette méthode ne nécessite **aucun token Shopify** pour charger les produits.
+
 ## Compiler l'exe Windows
 
 ```bash
