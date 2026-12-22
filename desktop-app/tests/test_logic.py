@@ -1,5 +1,6 @@
 """Tests unitaires de la logique ads-pro desktop (sans interface ni réseau réel)."""
 
+import base64
 import csv
 import io
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,6 +21,7 @@ from ads_pro.ollama import OllamaClient, OllamaError
 from ads_pro.shopify import ShopifyClient, ShopifyError, strip_html
 from ads_pro.csv_import import import_products_csv
 from ads_pro.generator import generate_ads
+from ads_pro.sd import SDError, StableDiffusionClient, build_image_prompt
 
 
 def _response(payload: dict, status_code: int = 200) -> Mock:
@@ -187,3 +190,60 @@ def test_generate_ads_from_products(tmp_path: Path) -> None:
     assert len(assets) == 1
     assert assets[0].product.title == "Sérum"
     assert assets[0].content.hook == "Accroche"
+
+
+def _png_bytes() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 100, 50)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def test_sd_txt2img_decodes_base64() -> None:
+    client = StableDiffusionClient()
+    encoded = base64.b64encode(_png_bytes()).decode()
+    with patch("ads_pro.sd.requests.post", return_value=_response({"images": [encoded]})) as post:
+        result = client.txt2img("a product photo")
+    assert result == _png_bytes()
+    assert post.call_args.kwargs["json"]["prompt"] == "a product photo"
+
+
+def test_sd_unreachable_raises_readable_error() -> None:
+    client = StableDiffusionClient()
+    with patch("ads_pro.sd.requests.post", side_effect=requests.ConnectionError("refused")):
+        with pytest.raises(SDError, match="AUTOMATIC1111"):
+            client.txt2img("prompt")
+
+
+def test_build_image_prompt_contains_product_and_scenario() -> None:
+    product = Product(id=1, title="Casque sans fil")
+    analysis = ProductAnalysis(visual_description="Casque noir avec coussinets.")
+    prompt = build_image_prompt(product, analysis, "productintest")
+    assert "Casque sans fil" in prompt
+    assert "Casque noir" in prompt
+    assert "testing or using the product" in prompt
+
+
+def test_generate_ads_with_sd_and_progress(tmp_path: Path) -> None:
+    ollama = OllamaClient()
+    sd = StableDiffusionClient()
+    product = Product(id=1, title="Sérum", image_url="")
+    analysis = ProductAnalysis(scenarios=["productbenefits", "productpackaging"])
+    content = AdContent(hook="Accroche")
+    events = []
+    with (
+        patch.object(OllamaClient, "analyze_product", return_value=analysis),
+        patch.object(OllamaClient, "generate_ad_content", return_value=content),
+        patch.object(StableDiffusionClient, "txt2img", return_value=_png_bytes()),
+    ):
+        assets = generate_ads(
+            ollama,
+            [product],
+            "fr",
+            tmp_path,
+            progress=lambda message, done, total: events.append((done, total)),
+            sd=sd,
+        )
+    assert len(assets) == 2
+    assert all(asset.image_path for asset in assets)
+    assert all(Path(asset.image_path).exists() for asset in assets)
+    assert events[-1] == (2, 2)

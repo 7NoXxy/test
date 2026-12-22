@@ -37,6 +37,13 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, m
     return text + "…"
 
 
+def save_png(image_bytes: bytes, output_path: Path) -> str:
+    """Sauvegarde des bytes PNG (sortie Stable Diffusion) dans le dossier de sortie."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(image_bytes)
+    return str(output_path)
+
+
 def make_ad_image(image_bytes: bytes, scenario_label: str, hook: str, output_path: Path) -> str:
     """Compose l'image produit avec le scenario et l'accroche, puis la sauvegarde en PNG."""
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
