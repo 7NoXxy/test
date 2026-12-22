@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+from ads_pro.csv_import import import_products_csv
 from ads_pro.exporter import export_csv
 from ads_pro.generator import generate_ads
 from ads_pro.models import AdAsset, Product
@@ -74,6 +75,7 @@ class AdsProApp(tk.Tk):
         toolbar = ttk.Frame(tab)
         toolbar.pack(fill="x", pady=(0, 8))
         ttk.Button(toolbar, text="Charger les produits Shopify", command=self._load_products).pack(side="left")
+        ttk.Button(toolbar, text="Importer un CSV Shopify…", command=self._import_csv).pack(side="left", padx=(8, 0))
         ttk.Label(toolbar, text="Langue des ads :").pack(side="left", padx=(16, 4))
         ttk.Combobox(toolbar, textvariable=self.language_var, values=LANGUAGES, state="readonly", width=4).pack(side="left")
         ttk.Button(toolbar, text="Générer les ads", command=self._start_generation).pack(side="right")
@@ -168,31 +170,42 @@ class AdsProApp(tk.Tk):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _import_csv(self) -> None:
+        path = filedialog.askopenfilename(filetypes=[("CSV Shopify", "*.csv")])
+        if not path:
+            return
+        try:
+            self.products = import_products_csv(Path(path))
+        except Exception as error:
+            messagebox.showerror("ads-pro", f"Import CSV impossible : {error}")
+            return
+        self.selected.clear()
+        self._render_products()
+        self.status_var.set(f"{len(self.products)} produit(s) importé(s) du CSV. Coche-les puis Générer les ads.")
+
     def _start_generation(self) -> None:
         if not self.selected:
             messagebox.showwarning("ads-pro", "Sélectionne au moins un produit.")
             return
-        product_ids = sorted(self.selected)
+        selected_products = [product for product in self.products if product.id in self.selected]
         self.status_var.set("Génération en cours… (l'IA locale peut prendre quelques minutes)")
 
         def worker() -> None:
             try:
-                shopify = ShopifyClient(self.settings.get("store_url", ""), self.settings.get("token", ""))
                 ollama = OllamaClient(
                     self.settings.get("ollama_url", "http://localhost:11434"),
                     self.settings.get("ollama_model", "qwen2.5:7b"),
                 )
                 output_dir = Path(self.settings.get("output_dir") or DEFAULT_OUTPUT_DIR)
                 assets = generate_ads(
-                    shopify,
                     ollama,
-                    product_ids,
+                    selected_products,
                     self.language_var.get(),
                     output_dir,
                     progress=lambda message: self.events.put(("progress", message)),
                 )
                 self.events.put(("done", assets))
-            except (ShopifyError, OllamaError) as error:
+            except OllamaError as error:
                 self.events.put(("error", str(error)))
             except Exception as error:  # l'UI doit toujours remonte l'erreur
                 self.events.put(("error", f"Erreur inattendue : {error}"))

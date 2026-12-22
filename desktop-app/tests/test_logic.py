@@ -17,6 +17,8 @@ from ads_pro.images import make_ad_image
 from ads_pro.models import AdAsset, AdContent, Product, ProductAnalysis
 from ads_pro.ollama import OllamaClient, OllamaError
 from ads_pro.shopify import ShopifyClient, ShopifyError, strip_html
+from ads_pro.csv_import import import_products_csv
+from ads_pro.generator import generate_ads
 
 
 def _response(payload: dict, status_code: int = 200) -> Mock:
@@ -150,3 +152,38 @@ def test_export_csv(tmp_path: Path) -> None:
     assert rows[1][0] == "7"
     assert rows[1][4] == "valide"
     assert rows[1][5] == "Accroche"
+
+
+SHOPIFY_CSV = """Handle,Title,Published,Content,Vendor,Product Type,Variant Price,Image Src
+serum-visage,Sérum visage,TRUE,<p>Peau hydratée.</p>,MaMarque,Beauty,29.00,https://cdn.shopify.com/serum.png
+serum-visage,Sérum visage,TRUE,<p>Peau hydratée.</p>,MaMarque,Beauty,29.00,
+casque-sans-fil,Casque sans fil,TRUE,,MaMarque,Audio,59.00,https://cdn.shopify.com/casque.png
+"""
+
+
+def test_import_products_csv_groups_variants(tmp_path: Path) -> None:
+    path = tmp_path / "products.csv"
+    path.write_text(SHOPIFY_CSV, encoding="utf-8")
+    products = import_products_csv(path)
+    assert len(products) == 2
+    serum = next(product for product in products if product.handle == "serum-visage")
+    assert serum.title == "Sérum visage"
+    assert serum.description == "Peau hydratée."
+    assert serum.price == "29.00"
+    assert serum.image_url == "https://cdn.shopify.com/serum.png"
+    assert len({product.id for product in products}) == 2
+
+
+def test_generate_ads_from_products(tmp_path: Path) -> None:
+    ollama = OllamaClient()
+    product = Product(id=1, title="Sérum", image_url="")
+    analysis = ProductAnalysis(scenarios=["productbenefits"])
+    content = AdContent(hook="Accroche")
+    with (
+        patch.object(OllamaClient, "analyze_product", return_value=analysis),
+        patch.object(OllamaClient, "generate_ad_content", return_value=content),
+    ):
+        assets = generate_ads(ollama, [product], "fr", tmp_path)
+    assert len(assets) == 1
+    assert assets[0].product.title == "Sérum"
+    assert assets[0].content.hook == "Accroche"
