@@ -1,5 +1,6 @@
 """ads-pro desktop : interface Windows (Tkinter), 100 % locale.
 
+IA locale : Ollama pour les textes, AUTOMATIC1111 (Stable Diffusion) pour les images.
 Lance avec `python app.py` depuis ce dossier, ou via l'exe compile (voir README).
 """
 
@@ -17,6 +18,7 @@ from ads_pro.exporter import export_csv
 from ads_pro.generator import generate_ads
 from ads_pro.models import AdAsset, Product
 from ads_pro.ollama import SCENARIO_LABELS, OllamaClient, OllamaError
+from ads_pro.sd import StableDiffusionClient
 from ads_pro.shopify import ShopifyClient, ShopifyError
 
 SETTINGS_PATH = Path.home() / "ads-pro-settings.json"
@@ -26,6 +28,8 @@ DEFAULT_SETTINGS = {
     "token": "",
     "ollama_url": "http://localhost:11434",
     "ollama_model": "qwen2.5:7b",
+    "sd_url": "http://127.0.0.1:7860",
+    "use_sd": True,
     "output_dir": str(DEFAULT_OUTPUT_DIR),
 }
 LANGUAGES = ("fr", "en", "es", "de")
@@ -48,15 +52,26 @@ def save_settings(settings: dict) -> None:
 class AdsProApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("ads-pro — générateur d'ads local (IA via Ollama)")
-        self.geometry("1000x720")
+        self.title("ads-pro — générateur d'ads local (Ollama + Stable Diffusion)")
+        self.geometry("1100x760")
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("TButton", padding=6)
+        style.configure("TLabel", font=("Segoe UI", 10))
+        style.configure("TFrame", background="#f5f5f5")
         self.settings = load_settings()
         self.products: list[Product] = []
         self.selected: set[int] = set()
         self.assets: list[AdAsset] = []
         self.events: queue.Queue = queue.Queue()
         self.language_var = tk.StringVar(value="fr")
-        self.status_var = tk.StringVar(value="Commence par charger tes produits Shopify.")
+        self.progress_var = tk.DoubleVar(value=0)
+        self.status_var = tk.StringVar(
+            value="Charge tes produits Shopify ou importe un CSV pour commencer."
+        )
         self._build_ui()
         self.after(100, self._poll_events)
 
@@ -79,6 +94,8 @@ class AdsProApp(tk.Tk):
         ttk.Label(toolbar, text="Langue des ads :").pack(side="left", padx=(16, 4))
         ttk.Combobox(toolbar, textvariable=self.language_var, values=LANGUAGES, state="readonly", width=4).pack(side="left")
         ttk.Button(toolbar, text="Générer les ads", command=self._start_generation).pack(side="right")
+        self.progress_bar = ttk.Progressbar(tab, mode="determinate", maximum=100, variable=self.progress_var)
+        self.progress_bar.pack(fill="x", pady=(0, 8))
 
         self.products_frame = ttk.Frame(tab)
         self.products_frame.pack(fill="both", expand=True)
@@ -100,29 +117,38 @@ class AdsProApp(tk.Tk):
         fields = (
             ("store_url", "URL de la boutique Shopify"),
             ("token", "Token Admin API Shopify (lecture products)"),
-            ("ollama_url", "URL Ollama local"),
+            ("ollama_url", "URL Ollama local (textes)"),
             ("ollama_model", "Modèle Ollama (ex. qwen2.5:7b)"),
+            ("sd_url", "URL Stable Diffusion / AUTOMATIC1111 (images)"),
             ("output_dir", "Dossier de sortie (images + CSV)"),
         )
         self.setting_vars: dict[str, tk.StringVar] = {}
         for row, (key, label) in enumerate(fields):
             ttk.Label(tab, text=label).grid(row=row, column=0, sticky="w", pady=4)
-            var = tk.StringVar(value=self.settings.get(key, ""))
+            var = tk.StringVar(value=str(self.settings.get(key, "")))
             self.setting_vars[key] = var
             ttk.Entry(tab, textvariable=var, width=70).grid(row=row, column=1, sticky="we", pady=4)
         tab.columnconfigure(1, weight=1)
+        self.sd_enabled_var = tk.BooleanVar(value=bool(self.settings.get("use_sd", True)))
+        ttk.Checkbutton(
+            tab,
+            text="Générer les images IA avec Stable Diffusion (AUTOMATIC1111)",
+            variable=self.sd_enabled_var,
+        ).grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=6)
         ttk.Button(tab, text="Enregistrer les réglages", command=self._save_settings).grid(
-            row=len(fields), column=1, sticky="e", pady=8
+            row=len(fields) + 1, column=1, sticky="e", pady=8
         )
         ttk.Label(
             tab,
             text="Prérequis : Ollama démarré + modèle installé (`ollama pull qwen2.5:7b`). "
+            "Pour les images IA : AUTOMATIC1111 démarré (http://127.0.0.1:7860) avec un modèle Stable Diffusion. "
             "Le token Shopify reste stocké localement sur ce PC.",
             wraplength=700,
-        ).grid(row=len(fields) + 1, column=0, columnspan=2, sticky="w", pady=8)
+        ).grid(row=len(fields) + 2, column=0, columnspan=2, sticky="w", pady=8)
 
     def _save_settings(self) -> None:
         self.settings = {key: var.get().strip() for key, var in self.setting_vars.items()}
+        self.settings["use_sd"] = self.sd_enabled_var.get()
         save_settings(self.settings)
         self.status_var.set("Réglages enregistrés.")
         messagebox.showinfo("ads-pro", "Réglages enregistrés.")
@@ -188,6 +214,7 @@ class AdsProApp(tk.Tk):
             messagebox.showwarning("ads-pro", "Sélectionne au moins un produit.")
             return
         selected_products = [product for product in self.products if product.id in self.selected]
+        self.progress_var.set(0)
         self.status_var.set("Génération en cours… (l'IA locale peut prendre quelques minutes)")
 
         def worker() -> None:
@@ -196,18 +223,31 @@ class AdsProApp(tk.Tk):
                     self.settings.get("ollama_url", "http://localhost:11434"),
                     self.settings.get("ollama_model", "qwen2.5:7b"),
                 )
+                sd = None
+                if self.settings.get("use_sd", True):
+                    sd = StableDiffusionClient(self.settings.get("sd_url", "http://127.0.0.1:7860"))
+                    if not sd.is_available():
+                        self.events.put(
+                            (
+                                "error",
+                                "Stable Diffusion (AUTOMATIC1111) injoignable. Démarre-le, ou décoche "
+                                "« Générer les images IA » dans les Réglages.",
+                            )
+                        )
+                        return
                 output_dir = Path(self.settings.get("output_dir") or DEFAULT_OUTPUT_DIR)
                 assets = generate_ads(
                     ollama,
                     selected_products,
                     self.language_var.get(),
                     output_dir,
-                    progress=lambda message: self.events.put(("progress", message)),
+                    progress=lambda message, done, total: self.events.put(("progress", (message, done, total))),
+                    sd=sd,
                 )
                 self.events.put(("done", assets))
             except OllamaError as error:
                 self.events.put(("error", str(error)))
-            except Exception as error:  # l'UI doit toujours remonte l'erreur
+            except Exception as error:  # l'UI doit toujours remonter l'erreur
                 self.events.put(("error", f"Erreur inattendue : {error}"))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -221,13 +261,18 @@ class AdsProApp(tk.Tk):
                     self._render_products()
                     self.status_var.set(f"{len(payload)} produit(s) Shopify chargé(s).")
                 elif event == "progress":
-                    self.status_var.set(payload)
+                    message, done, total = payload
+                    self.status_var.set(message)
+                    if total:
+                        self.progress_var.set(min(100.0, done * 100.0 / total))
                 elif event == "done":
                     self.assets = payload
                     self._render_review()
                     self.notebook.select(1)
+                    self.progress_var.set(100)
                     self.status_var.set(f"{len(payload)} ad(s) généré(s). Relis-les puis exporte en CSV.")
                 elif event == "error":
+                    self.progress_var.set(0)
                     self.status_var.set("Erreur.")
                     messagebox.showerror("ads-pro", payload)
         except queue.Empty:
@@ -252,7 +297,11 @@ class AdsProApp(tk.Tk):
             self._render_asset_card(inner, asset)
 
     def _render_asset_card(self, parent: ttk.Frame, asset: AdAsset) -> None:
-        card = ttk.LabelFrame(parent, text=f"{asset.product.title} — {SCENARIO_LABELS.get(asset.scenario_key, asset.scenario_key)}", padding=8)
+        card = ttk.LabelFrame(
+            parent,
+            text=f"{asset.product.title} — {SCENARIO_LABELS.get(asset.scenario_key, asset.scenario_key)}",
+            padding=8,
+        )
         card.pack(fill="x", pady=6)
         if asset.image_path and Path(asset.image_path).exists():
             image = Image.open(asset.image_path)

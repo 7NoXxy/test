@@ -36,6 +36,15 @@ relève dans **Relecture** et **Exporter en CSV**.
 
 Cette méthode ne nécessite **aucun token Shopify** pour charger les produits.
 
+## Images IA locales (AUTOMATIC1111 / Stable Diffusion)
+
+1. Installe **AUTOMATIC1111 (Stable Diffusion WebUI)** sur ton PC Windows avec ta carte NVIDIA :
+   https://github.com/AUTOMATIC1111/stable-diffusion-webui
+2. Démarre-le (`webui-user.bat`) et place un modèle Stable Diffusion dans `models/Stable-diffusion`.
+3. Dans l'app → **Réglages** : vérifie l'URL `http://127.0.0.1:7860` et laisse
+   **« Générer les images IA avec Stable Diffusion »** coché.
+4. Lance une génération : les images scenarios sont créées en IA locale, avec une **barre de progression**.
+
 ## Compiler l'exe Windows
 
 ```bash
